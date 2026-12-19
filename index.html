@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" data-look="blades">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xiboca: the four Xbox 360 dashboards, on a jailbroken PS5</title>
+<meta name="description" content="Blades, NXE, Kinect and Metro as a launcher for your PS5 and PS4 games, homebrew and emulated games. Free software.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://mfrafael.github.io/xiboca/">
+<meta property="og:title" content="Xiboca">
+<meta property="og:description" content="The four dashboards of the Xbox 360, for a jailbroken PS5.">
+<meta property="og:image" content="https://mfrafael.github.io/xiboca/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.png">
+<link rel="preload" href="fonts/Selawik-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="sky sky-blades"></div>
+  <div class="sky sky-nxe"></div>
+  <div class="sky sky-kinect"></div>
+  <div class="sky sky-metro"></div>
+
+  <div class="intro wrap">
+    <div>
+      <h1>Xiboca</h1>
+      <p>The four dashboards of the Xbox 360, for a jailbroken PS5.</p>
+    </div>
+    <div class="actions">
+      <a class="button" href="https://github.com/mfrafael/xiboca/releases/latest">Download</a>
+      <a class="quiet" href="https://github.com/mfrafael/xiboca">Source on GitHub</a>
+    </div>
+  </div>
+
+  <div class="strip" tabindex="0" role="region" aria-label="The four dashboards. Swipe, or use the left and right arrow keys.">
+    <img src="img/blades.webp" srcset="img/blades-1280.webp 1280w, img/blades.webp 2560w" sizes="(max-width: 700px) 92vw, 1100px" width="2560" height="1440" alt="Blades: a list of games between curved tabs, with the chosen game's cover beside it">
+    <img src="img/nxe.webp" srcset="img/nxe-1280.webp 1280w, img/nxe.webp 2560w" sizes="(max-width: 700px) 92vw, 1100px" width="2560" height="1440" alt="NXE: a deck of green tiles receding over a horizon">
+    <img src="img/kinect.webp" srcset="img/kinect-1280.webp 1280w, img/kinect.webp 2560w" sizes="(max-width: 700px) 92vw, 1100px" width="2560" height="1440" alt="Kinect: a row of white tiles with green curves, each holding a cover">
+    <img src="img/metro.webp" srcset="img/metro-1280.webp 1280w, img/metro.webp 2560w" sizes="(max-width: 700px) 92vw, 1100px" width="2560" height="1440" alt="Metro: a flat grid of covers on grey">
+  </div>
+
+  <div class="switch wrap" role="group" aria-label="Choose a dashboard">
+    <button data-to="blades" aria-pressed="true">Blades <span>2005</span></button>
+    <button data-to="nxe" aria-pressed="false">NXE <span>2008</span></button>
+    <button data-to="kinect" aria-pressed="false">Kinect <span>2010</span></button>
+    <button data-to="metro" aria-pressed="false">Metro <span>2011</span></button>
+  </div>
+</header>
+
+<main>
+  <section class="wrap">
+    <h2>Swipe to change the dashboard</h2>
+    <p class="lead">On the console it is a swipe across the touchpad, on any screen. Every dashboard has the same functions, and each draws them its own way, down to its own menus and sounds.</p>
+    <div class="pair">
+      <figure>
+        <div class="stack">
+          <img data-for="blades" src="img/blades-more-1280.webp" srcset="img/blades-more-1280.webp 1280w, img/blades-more.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="More, drawn as a blade">
+          <img data-for="nxe" src="img/nxe-more-1280.webp" srcset="img/nxe-more-1280.webp 1280w, img/nxe-more.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="More, drawn as the dark guide">
+          <img data-for="kinect" src="img/kinect-more-1280.webp" srcset="img/kinect-more-1280.webp 1280w, img/kinect-more.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="More, drawn as the light guide">
+          <img data-for="metro" src="img/metro-more-1280.webp" srcset="img/metro-more-1280.webp 1280w, img/metro-more.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="More, drawn as green tiles">
+        </div>
+        <figcaption>More: details, favorites, rename, covers</figcaption>
+      </figure>
+      <figure>
+        <div class="stack">
+          <img data-for="blades" src="img/blades-settings-1280.webp" srcset="img/blades-settings-1280.webp 1280w, img/blades-settings.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="Settings in Blades">
+          <img data-for="nxe" src="img/nxe-settings-1280.webp" srcset="img/nxe-settings-1280.webp 1280w, img/nxe-settings.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="Settings in NXE">
+          <img data-for="kinect" src="img/kinect-settings-1280.webp" srcset="img/kinect-settings-1280.webp 1280w, img/kinect-settings.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="Settings in Kinect">
+          <img data-for="metro" src="img/metro-settings-1280.webp" srcset="img/metro-settings-1280.webp 1280w, img/metro-settings.webp 2560w" sizes="(max-width: 800px) 92vw, 560px" width="2560" height="1440" loading="lazy" alt="Settings in Metro">
+        </div>
+        <figcaption>Settings</figcaption>
+      </figure>
+    </div>
+    <div class="switch" role="group" aria-label="Choose a dashboard">
+      <button data-to="blades" aria-pressed="true">Blades</button>
+      <button data-to="nxe" aria-pressed="false">NXE</button>
+      <button data-to="kinect" aria-pressed="false">Kinect</button>
+      <button data-to="metro" aria-pressed="false">Metro</button>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <h2>One library for everything</h2>
+    <dl class="facts">
+      <div><dt>Games</dt><dd>The PS5 and PS4 games installed on the console, in folders, and mounted by ShadowMountPlus.</dd></div>
+      <div><dt>Emulators</dt><dd>RetroArch, PS5SX2, PSwanStation, Porpoise, ProsperoEden, PS5-ECAM and PS5X360. A game opens straight in its emulator.</dd></div>
+      <div><dt>Games elsewhere</dt><dd>On a USB drive, or in a shared folder of a computer or NAS.</dd></div>
+      <div><dt>Covers</dt><dd>From LaunchBox and, with a key of your own, SteamGridDB. Any cover can be chosen by hand.</dd></div>
+      <div><dt>Boot video</dt><dd>The classic Xbox 360 opening, the Kinect one, or none.</dd></div>
+      <div><dt>Languages</dt><dd>Each is one file, and <a href="https://github.com/mfrafael/xiboca/blob/main/docs/LANGUAGES.md">anyone can add theirs</a>.</dd></div>
+    </dl>
+    <p class="note">Tested so far with installed PS5 and PS4 games and with RetroArch. The other emulators are still to be tried: <a href="https://github.com/mfrafael/xiboca/issues">tell us how yours did</a>.</p>
+  </section>
+
+  <section class="wrap">
+    <figure>
+      <img class="wide" src="img/search-1280.webp" srcset="img/search-1280.webp 1280w, img/search.webp 2560w" sizes="(max-width: 1200px) 92vw, 1140px" width="2560" height="1440" loading="lazy" alt="Search: covers appear above an on-screen keyboard as letters are typed">
+      <figcaption>Search looks through every console at once, with covers as you type.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap install" id="install">
+    <div>
+      <h2>Install</h2>
+      <ol>
+        <li><a href="https://github.com/mfrafael/xiboca/releases/latest">Download the zip</a> and extract it. Inside is a folder named <code>PPSA99720</code>.</li>
+        <li>Copy that whole folder to <code>/data/homebrew/</code> on the console, with an FTP client in binary mode.</li>
+        <li>Wait about ten seconds. Xiboca appears on the home screen.</li>
+        <li>Open it. The first time, it asks where your games are.</li>
+      </ol>
+    </div>
+    <div>
+      <h2>What you need</h2>
+      <ul>
+        <li>A jailbroken PS5 you own</li>
+        <li>ShadowMountPlus, which puts Xiboca on the home screen</li>
+        <li>An ELF loader on port 9021, which many jailbreaks already start</li>
+        <li>An FTP server on the console, to copy Xiboca over</li>
+        <li>The emulators themselves, for emulated games</li>
+      </ul>
+      <p><a href="https://github.com/mfrafael/xiboca#readme">Buttons, updates and help with problems</a> are in the guide.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Xiboca is made by mfrafael and based on <a href="https://github.com/XeN-Made/Orion-Media-Center">ORION Media Center</a> by BlackBearReloaded, which gave it its engine. Most of the dashboards' pictures, scenes and sounds were taken out of the console's files by <a href="https://github.com/ThatsAll-Folks/360dasharchive">ThatsAll-Folks, in 360dasharchive</a>.</p>
+  <p>The code is free software under the <a href="https://github.com/mfrafael/xiboca/blob/main/LICENSE">GNU GPL, version 3 or later</a>. The Xbox 360 pictures, sounds and videos belong to Microsoft and are not covered by it. This is a personal project, not affiliated with or endorsed by Microsoft or Sony. The games shown are invented.</p>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
