@@ -1,0 +1,553 @@
+// ORION Media Center - Reads what the system knows for the app: installed apps, play time.
+// Copyright (C) 2026 BlackBearReloaded
+// Copyright (C) 2026 mfrafael
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The system keeps how long each game was played, for every game and not
+// only those started from Xiboca, in /system_data/priv/mms/app.db (system
+// software 10 and later): a table per user, tbl_iconinfo_<user>, with
+// titleId, playedTimeOnConsole (seconds) and lastPlayedDate. Xiboca's sandbox
+// cannot open it, so Xiboca sends this ELF to the ELF loader as it starts. It
+// opens the database read-only, writes /data/xiboca/system-playtime.txt
+// ("<title ID>\t<seconds>\t<last played>" a line, each title's most played
+// user) and ends.
+//
+// The idea and the table's layout come from PlayTime by ghost1372 (MIT).
+//
+// Before that, the apps the system has installed: Xiboca's sandbox cannot see
+// /user/app (or extended storage's user/app) either, and a console FTP server
+// may not be running. For each app this copies its
+// metadata (param.json, or a PS4 title's param.sfo) and its icon into
+// /data/xiboca/system-apps/<ID>/, once, and lists the IDs in index.txt
+// (orion/registered_titles.hpp reads them), and the add-ons in
+// /user/addcont in addcont.txt. On every system software, app.db or not.
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sqlite3.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define APP_DB "/system_data/priv/mms/app.db"
+// Xiboca keeps its files in its own folder.
+#define STATE_DIR "/data/xiboca/"
+#define OUT_PATH STATE_DIR "system-playtime.txt"
+// Each registered title's size as the system keeps it: "<ID>\t<bytes>" a line.
+#define SIZES_PATH STATE_DIR "sizes.txt"
+// When each was installed, as the system keeps it: "<ID>\t<date>" a line.
+#define INSTALLED_PATH STATE_DIR "installed.txt"
+#define LOG_PATH STATE_DIR "launcher.txt"
+#define APPS_DIR STATE_DIR "system-apps"
+#define MAX_TABLES 16
+#define MAX_APPS 2048
+#define MAX_COPY (32u << 20)
+#define MAX_TITLES 4096
+
+typedef struct
+{
+    char id[10];
+    long long seconds;
+    char last[32];
+} played_t;
+
+static played_t titles[MAX_TITLES];
+static int title_count = 0;
+
+static void say(const char *format, ...)
+{
+    char line[512];
+    int length = snprintf(line, sizeof(line), "%lld  playtime  ", (long long)time(NULL));
+    va_list arguments;
+    va_start(arguments, format);
+    length += vsnprintf(line + length, sizeof(line) - (size_t)length - 1, format, arguments);
+    va_end(arguments);
+    if (length > (int)sizeof(line) - 2)
+        length = (int)sizeof(line) - 2;
+    line[length++] = '\n';
+    const int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd < 0)
+        return;
+    write(fd, line, (size_t)length);
+    close(fd);
+}
+
+// Copies a file whole, through <to>.part; nothing when `from` is missing or
+// larger than `limit`. 1 when it was copied.
+static int copy_file(const char *from, const char *to, size_t limit)
+{
+    struct stat info;
+    if (stat(from, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
+        (size_t)info.st_size > limit)
+        return 0;
+    const int in = open(from, O_RDONLY);
+    if (in < 0)
+        return 0;
+    char part[512];
+    snprintf(part, sizeof(part), "%s.part", to);
+    const int out = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (out < 0)
+    {
+        close(in);
+        return 0;
+    }
+    static char buffer[64 << 10];
+    int ok = 1;
+    for (;;)
+    {
+        const ssize_t got = read(in, buffer, sizeof(buffer));
+        if (got == 0)
+            break;
+        if (got < 0 || write(out, buffer, (size_t)got) != got)
+        {
+            ok = 0;
+            break;
+        }
+    }
+    fchmod(out, 0666);
+    close(in);
+    close(out);
+    if (!ok || rename(part, to) != 0)
+    {
+        unlink(part);
+        return 0;
+    }
+    return 1;
+}
+
+static int exists(const char *path)
+{
+    struct stat info;
+    return stat(path, &info) == 0;
+}
+
+// Any title ID the system uses: four capitals and five digits (PPSA01234,
+// and payloads' own, like PSUP00001).
+static int is_title_id(const char *id)
+{
+    if (id == NULL || strlen(id) != 9)
+        return 0;
+    for (int i = 0; i < 9; ++i)
+    {
+        const char c = id[i];
+        if (i < 4 ? (c < 'A' || c > 'Z') : (c < '0' || c > '9'))
+            return 0;
+    }
+    return 1;
+}
+
+// Where installed apps are: the internal drive's /user/app, then extended
+// storage (USB and M.2), which may keep a user/app of its own. Whether the
+// system also lists those in /user/app is not known, so all are read and a
+// title is taken once.
+static const char *const kAppRoots[] = {"/user", "/mnt/ext0/user", "/mnt/ext1/user"};
+
+static char app_index[MAX_APPS * 10 + 1];
+static size_t index_used = 0;
+static int index_count = 0;
+
+static int listed(const char *id)
+{
+    for (size_t at = 0; at < index_used; at += 10)
+    {
+        if (memcmp(app_index + at, id, 9) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+// Copies the first of these that exists to `to`: <base>/<id><tail>, a pair
+// of strings each. 1 when one was copied.
+static int copy_first(const char *const *pairs, int count, const char *id, const char *to,
+                      size_t limit)
+{
+    char from[256];
+    for (int i = 0; i < count; ++i)
+    {
+        snprintf(from, sizeof(from), "%s/%s%s", pairs[2 * i], id, pairs[2 * i + 1]);
+        if (copy_file(from, to, limit))
+            return 1;
+    }
+    return 0;
+}
+
+// One root's apps: their metadata and icon, copied once, and their IDs.
+static void list_root(const char *root, int *copied)
+{
+    char path[256];
+    snprintf(path, sizeof(path), "%s/app", root);
+    DIR *apps = opendir(path);
+    if (apps == NULL)
+    {
+        // Extended storage is often not there at all: only the internal
+        // drive's absence is worth a line.
+        if (strcmp(root, "/user") == 0 || errno != ENOENT)
+            say("cannot list %s (errno %d)", path, errno);
+        return;
+    }
+    int found = 0;
+    int added = 0;
+    struct dirent *entry;
+    while ((entry = readdir(apps)) != NULL && index_count < MAX_APPS)
+    {
+        const char *id = entry->d_name;
+        if (!is_title_id(id))
+            continue;
+        ++found;
+        if (listed(id))
+            continue;
+        char to[256];
+        char dir[256];
+        snprintf(dir, sizeof(dir), APPS_DIR "/%s", id);
+        mkdir(dir, 0777);
+        // PS5: the home screen's copy (the internal drive's, or the drive's
+        // own), else the app's own (a payload's tile has no appmeta); PS4:
+        // its param.sfo.
+        snprintf(to, sizeof(to), "%s/param.json", dir);
+        char sfo[256];
+        snprintf(sfo, sizeof(sfo), "%s/param.sfo", dir);
+        char meta[256];
+        char own[256];
+        snprintf(meta, sizeof(meta), "%s/appmeta", root);
+        snprintf(own, sizeof(own), "%s/app", root);
+        if (!exists(to) && !exists(sfo))
+        {
+            const char *const json[] = {"/user/appmeta", "/param.json", meta, "/param.json",
+                                        own, "/sce_sys/param.json"};
+            const char *const ps4[] = {"/system_data/priv/appmeta", "/param.sfo", own,
+                                       "/sce_sys/param.sfo"};
+            int got = copy_first(json, 3, id, to, 1u << 20);
+            if (!got)
+                got = copy_first(ps4, 2, id, sfo, 1u << 20);
+            *copied += got;
+        }
+        snprintf(to, sizeof(to), "%s/icon0.png", dir);
+        if (!exists(to))
+        {
+            const char *const icon[] = {"/user/appmeta", "/icon0.png", meta, "/icon0.png",
+                                        own, "/sce_sys/icon0.png"};
+            copy_first(icon, 3, id, to, 8u << 20);
+        }
+        memcpy(app_index + index_used, id, 9);
+        app_index[index_used + 9] = '\n';
+        index_used += 10;
+        ++index_count;
+        ++added;
+    }
+    closedir(apps);
+    say("%s: %d apps, %d not listed before", path, found, added);
+}
+
+// Every root's titles, then the list.
+static void list_apps(void)
+{
+    mkdir(APPS_DIR, 0777);
+    int copied = 0;
+    for (size_t i = 0; i < sizeof(kAppRoots) / sizeof(kAppRoots[0]); ++i)
+        list_root(kAppRoots[i], &copied);
+    // The list last: Xiboca reads it as "what is installed now".
+    const char *part = APPS_DIR "/index.txt.part";
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return;
+    const ssize_t written = write(fd, app_index, index_used);
+    fchmod(fd, 0666);
+    close(fd);
+    if (written == (ssize_t)index_used)
+        rename(part, APPS_DIR "/index.txt");
+    say("%d installed apps, %d with new metadata", index_count, copied);
+}
+
+// The add-ons installed: /user/addcont/<game ID>/<label>, a line each as
+// "<ID>\t<label>" in addcont.txt, so Xiboca can tell which DLC packages are in.
+static void list_addcont(void)
+{
+    static char text[64 * 1024];
+    size_t used = 0;
+    int count = 0;
+    DIR *games = opendir("/user/addcont");
+    if (games == NULL)
+    {
+        if (errno != ENOENT)
+            say("cannot list /user/addcont (errno %d)", errno);
+    }
+    else
+    {
+        struct dirent *game;
+        while ((game = readdir(games)) != NULL)
+        {
+            if (!is_title_id(game->d_name))
+                continue;
+            char path[256];
+            snprintf(path, sizeof(path), "/user/addcont/%s", game->d_name);
+            DIR *labels = opendir(path);
+            if (labels == NULL)
+                continue;
+            struct dirent *label;
+            while ((label = readdir(labels)) != NULL)
+            {
+                if (label->d_name[0] == '.' || strlen(label->d_name) > 32)
+                    continue;
+                const int wrote = snprintf(text + used, sizeof(text) - used, "%s\t%s\n",
+                                           game->d_name, label->d_name);
+                if (wrote < 0 || (size_t)wrote >= sizeof(text) - used)
+                    break;
+                used += (size_t)wrote;
+                ++count;
+            }
+            closedir(labels);
+        }
+        closedir(games);
+    }
+    const char *part = APPS_DIR "/addcont.txt.part";
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return;
+    const ssize_t written = write(fd, text, used);
+    fchmod(fd, 0666);
+    close(fd);
+    if (written == (ssize_t)used)
+        rename(part, APPS_DIR "/addcont.txt");
+    say("%d add-ons installed", count);
+}
+
+// A PS5 or PS4 game's title ID: four capitals, five digits.
+static int is_game_id(const char *id)
+{
+    if (id == NULL || strlen(id) != 9 ||
+        (strncmp(id, "PPSA", 4) != 0 && strncmp(id, "CUSA", 4) != 0))
+        return 0;
+    for (int i = 4; i < 9; ++i)
+    {
+        if (id[i] < '0' || id[i] > '9')
+            return 0;
+    }
+    return 1;
+}
+
+// The title's entry, made when it has none; NULL when the list is full.
+static played_t *entry(const char *id)
+{
+    for (int i = 0; i < title_count; ++i)
+    {
+        if (strcmp(titles[i].id, id) == 0)
+            return &titles[i];
+    }
+    if (title_count >= MAX_TITLES)
+        return NULL;
+    played_t *added = &titles[title_count++];
+    memset(added, 0, sizeof(*added));
+    snprintf(added->id, sizeof(added->id), "%s", id);
+    return added;
+}
+
+// One user's table. Several users play on one console: each title keeps
+// the most played one's time, and the latest date of any.
+static void read_table(sqlite3 *db, const char *table)
+{
+    char *sql = sqlite3_mprintf(
+        "SELECT titleId, playedTimeOnConsole, lastPlayedDate FROM \"%w\"", table);
+    sqlite3_stmt *statement = NULL;
+    if (sql == NULL)
+        return;
+    const int prepared = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    sqlite3_free(sql);
+    if (prepared != SQLITE_OK)
+    {
+        say("%s: %s", table, sqlite3_errmsg(db));
+        return;
+    }
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        const char *id = (const char *)sqlite3_column_text(statement, 0);
+        if (!is_game_id(id))
+            continue;
+        played_t *title = entry(id);
+        if (title == NULL)
+            break;
+        const long long seconds = sqlite3_column_int64(statement, 1);
+        if (seconds > title->seconds)
+            title->seconds = seconds;
+        const char *last = (const char *)sqlite3_column_text(statement, 2);
+        // The dates read alike ("2026-10-12T13:44:10..."): the larger is later.
+        if (last != NULL && strcmp(last, title->last) > 0)
+        {
+            snprintf(title->last, sizeof(title->last), "%s", last);
+            for (char *c = title->last; *c != '\0'; ++c)
+            {
+                if (*c == '\t' || *c == '\n' || *c == '\r')
+                    *c = ' ';
+            }
+        }
+    }
+    sqlite3_finalize(statement);
+}
+
+static int write_out(void)
+{
+    static char text[MAX_TITLES * 64];
+    size_t used = 0;
+    for (int i = 0; i < title_count; ++i)
+    {
+        if (titles[i].seconds <= 0 && titles[i].last[0] == '\0')
+            continue;
+        const int wrote = snprintf(text + used, sizeof(text) - used, "%s\t%lld\t%s\n",
+                                   titles[i].id, titles[i].seconds, titles[i].last);
+        if (wrote < 0 || (size_t)wrote >= sizeof(text) - used)
+            break;
+        used += (size_t)wrote;
+    }
+    const char *part = OUT_PATH ".part";
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+    {
+        say("cannot write " OUT_PATH " (errno %d)", errno);
+        return 1;
+    }
+    const ssize_t written = write(fd, text, used);
+    fchmod(fd, 0666);
+    close(fd);
+    if (written != (ssize_t)used || rename(part, OUT_PATH) != 0)
+    {
+        say("cannot finish " OUT_PATH " (errno %d)", errno);
+        return 1;
+    }
+    say("%d titles' play time from the system", title_count);
+    return 0;
+}
+
+// Every title's size from the system's list of them (tbl_contentinfo's
+// size): installed packages, and the folders and images ShadowMountPlus
+// registered, without adding up a single folder.
+static void read_sizes(sqlite3 *db)
+{
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT titleId, size FROM tbl_contentinfo", -1, &statement,
+                           NULL) != SQLITE_OK)
+    {
+        say("sizes: %s", sqlite3_errmsg(db));
+        return;
+    }
+    static char text[MAX_TITLES * 32];
+    size_t used = 0;
+    int count = 0;
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        const char *id = (const char *)sqlite3_column_text(statement, 0);
+        const long long bytes = sqlite3_column_int64(statement, 1);
+        if (!is_game_id(id) || bytes <= 0)
+            continue;
+        const int wrote = snprintf(text + used, sizeof(text) - used, "%s\t%lld\n", id, bytes);
+        if (wrote < 0 || (size_t)wrote >= sizeof(text) - used)
+            break;
+        used += (size_t)wrote;
+        ++count;
+    }
+    sqlite3_finalize(statement);
+    const char *part = SIZES_PATH ".part";
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return;
+    const ssize_t written = write(fd, text, used);
+    fchmod(fd, 0666);
+    close(fd);
+    if (written == (ssize_t)used && rename(part, SIZES_PATH) == 0)
+        say("%d titles' sizes from the system", count);
+}
+
+// When each title was installed (tbl_contentinfo's installTime,
+// "2026-12-12 05:10:46.000"): Xiboca's "recently installed" order.
+static void read_install_times(sqlite3 *db)
+{
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT titleId, installTime FROM tbl_contentinfo", -1,
+                           &statement, NULL) != SQLITE_OK)
+    {
+        say("install times: %s", sqlite3_errmsg(db));
+        return;
+    }
+    static char text[MAX_TITLES * 48];
+    size_t used = 0;
+    int count = 0;
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        const char *id = (const char *)sqlite3_column_text(statement, 0);
+        const char *when = (const char *)sqlite3_column_text(statement, 1);
+        if (!is_game_id(id) || when == NULL || strlen(when) < 19 || strchr(when, '\n') != NULL ||
+            strchr(when, '\t') != NULL)
+            continue;
+        const int wrote = snprintf(text + used, sizeof(text) - used, "%s\t%.19s\n", id, when);
+        if (wrote < 0 || (size_t)wrote >= sizeof(text) - used)
+            break;
+        used += (size_t)wrote;
+        ++count;
+    }
+    sqlite3_finalize(statement);
+    const char *part = INSTALLED_PATH ".part";
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return;
+    const ssize_t written = write(fd, text, used);
+    fchmod(fd, 0666);
+    close(fd);
+    if (written == (ssize_t)used && rename(part, INSTALLED_PATH) == 0)
+        say("%d titles' install times from the system", count);
+}
+
+static int read_play_time(void)
+{
+    struct stat info;
+    if (stat(APP_DB, &info) != 0)
+    {
+        say("no " APP_DB " (errno %d): older system software", errno);
+        return 1;
+    }
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(APP_DB, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK)
+    {
+        say("cannot open " APP_DB ": %s", db != NULL ? sqlite3_errmsg(db) : "no memory");
+        sqlite3_close(db);
+        return 1;
+    }
+    // The system may be writing it: wait a little for its lock, never long.
+    sqlite3_busy_timeout(db, 2000);
+    char tables[MAX_TABLES][64];
+    int table_count = 0;
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(db,
+                           "SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB "
+                           "'tbl_iconinfo_*'",
+                           -1, &statement, NULL) == SQLITE_OK)
+    {
+        while (table_count < MAX_TABLES && sqlite3_step(statement) == SQLITE_ROW)
+        {
+            const char *name = (const char *)sqlite3_column_text(statement, 0);
+            if (name != NULL && strlen(name) < sizeof(tables[0]))
+                snprintf(tables[table_count++], sizeof(tables[0]), "%s", name);
+        }
+    }
+    sqlite3_finalize(statement);
+    for (int i = 0; i < table_count; ++i)
+        read_table(db, tables[i]);
+    read_sizes(db);
+    read_install_times(db);
+    sqlite3_close(db);
+    if (table_count == 0)
+    {
+        say("no play time tables in " APP_DB);
+        return 1;
+    }
+    return write_out();
+}
+
+int main(void)
+{
+    list_apps();
+    list_addcont();
+    return read_play_time();
+}
