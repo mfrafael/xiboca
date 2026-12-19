@@ -66,14 +66,17 @@ BlackBearReloaded; see [Credits and licence](#credits-and-licence).
 
 ## Install
 
-1. Copy the folder `PPSA99720` whole to `/data/homebrew/` on the console,
-   with an FTP client in binary mode.
-2. Wait about ten seconds: Xiboca appears on the home screen.
-3. Open it. The first time, it asks where your games are.
+1. Download the zip from [Releases](https://github.com/mfrafael/xiboca/releases/latest)
+   and extract it. Inside is a folder named `PPSA99720`: that is the app.
+2. Copy that folder whole to `/data/homebrew/` on the console, with an FTP
+   client in binary mode.
+3. Wait about ten seconds: Xiboca appears on the home screen.
+4. Open it. The first time, it asks where your games are.
 
 Its title ID is `PPSA99720`, and it keeps its own files in `/data/xiboca`.
 
-To update, close Xiboca and copy the new folder over the old one. Settings,
+To update, close Xiboca and copy the new folder over the old one, without
+deleting the old one first. Settings,
 covers and favorites are not in that folder, so they stay.
 
 ## Buttons

@@ -9,8 +9,8 @@ make app
 
 On Windows, `./build.ps1` runs the same build through WSL.
 
-Tagged GitHub Releases and every CI build attach a `.zip` containing that
-folder and its `SHA256SUMS`, and nothing else. To install a release, extract
+Each GitHub Release attaches a `.zip` containing that folder, and its
+`SHA256SUMS`. To install a release, extract
 the ZIP and upload its `<TITLE_ID>/` folder to `/data/homebrew`; see
 [Deployment](DEPLOYMENT.md).
 
