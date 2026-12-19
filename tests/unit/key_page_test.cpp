@@ -1,0 +1,350 @@
+// ORION Media Center - Tests: the key page, without a socket.
+// Copyright (C) 2026 BlackBearReloaded
+// Copyright (C) 2026 mfrafael
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "orion/key_page.hpp"
+
+#include "core/save_file.hpp"
+#include "core/zip.hpp"
+#include "orion/romm.hpp"
+#include "orion/shares.hpp"
+#include "orion/steamgriddb.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <arpa/inet.h>
+#include <cstdio>
+#include <netinet/in.h>
+#include <string>
+#include <string_view>
+#include <sys/socket.h>
+#include <vector>
+#include <sys/time.h>
+#include <unistd.h>
+
+namespace hui
+{
+namespace
+{
+
+TEST(KeyPage, ReadsFormFields)
+{
+    std::string value;
+    ASSERT_TRUE(orion::form_value("a=1&steamgriddb=ab%2Bc+d%3D&b=2", "steamgriddb", &value));
+    EXPECT_EQ(value, "ab+c d=");
+    ASSERT_TRUE(orion::form_value("steamgriddb=", "steamgriddb", &value));
+    EXPECT_EQ(value, "");
+    EXPECT_FALSE(orion::form_value("other=1", "steamgriddb", &value));
+
+    EXPECT_FALSE(orion::request_complete("GET / HTTP/1.1\r\nHost: x\r\n"));
+    EXPECT_TRUE(orion::request_complete("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    EXPECT_FALSE(orion::request_complete("POST /key HTTP/1.1\r\nContent-Length: 5\r\n\r\nab"));
+    EXPECT_TRUE(orion::request_complete("POST /key HTTP/1.1\r\ncontent-length: 2\r\n\r\nab"));
+    ASSERT_TRUE(orion::form_value("steamgriddb=%zz%4", "steamgriddb", &value));
+    EXPECT_EQ(value, "%zz%4"); // a broken escape is kept as it is
+}
+
+// The form, a key saved through it (never shown back), and anything else
+// turned away.
+TEST(KeyPage, SavesTheKeyFromTheForm)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    std::remove((dir + "/keys.txt").c_str());
+    bool saved = true;
+
+    // A browser's spare connection, closed with nothing sent: no answer.
+    EXPECT_TRUE(orion::answer_key_request("", dir, &saved).empty());
+
+    std::string page = orion::answer_key_request("GET / HTTP/1.1\r\nHost: x\r\n\r\n", dir, &saved);
+    EXPECT_FALSE(saved);
+    EXPECT_EQ(page.rfind("HTTP/1.1 200 OK", 0), 0u);
+    EXPECT_NE(page.find("no key yet"), std::string::npos);
+    EXPECT_NE(page.find("<form method=\"post\" action=\"/key\">"), std::string::npos);
+
+    const std::string post = "POST /key HTTP/1.1\r\nContent-Type: "
+                             "application/x-www-form-urlencoded\r\nContent-Length: 28\r\n\r\n"
+                             "steamgriddb=0123456789abcdef";
+    page = orion::answer_key_request(post, dir, &saved);
+    EXPECT_TRUE(saved);
+    EXPECT_EQ(orion::read_service_key(dir, orion::kSteamGridDb), "0123456789abcdef");
+    EXPECT_NE(page.find("Saved"), std::string::npos);
+    EXPECT_EQ(page.find("0123456789abcdef"), std::string::npos); // the key is not echoed
+    EXPECT_NE(orion::answer_key_request("GET / HTTP/1.1\r\n\r\n", dir, &saved).find("a key is set"),
+              std::string::npos);
+
+    // An empty key removes it.
+    orion::answer_key_request("POST /key HTTP/1.1\r\n\r\nsteamgriddb=", dir, &saved);
+    EXPECT_TRUE(saved);
+    EXPECT_TRUE(orion::read_service_key(dir, orion::kSteamGridDb).empty());
+
+    EXPECT_EQ(orion::answer_key_request("GET /secret HTTP/1.1\r\n\r\n", dir, &saved)
+                  .rfind("HTTP/1.1 404", 0),
+              0u);
+    EXPECT_EQ(orion::answer_key_request("DELETE /key HTTP/1.1\r\n\r\n", dir, &saved)
+                  .rfind("HTTP/1.1 405", 0),
+              0u);
+    EXPECT_EQ(orion::answer_key_request("POST /key HTTP/1.1\r\n\r\nother=1", dir, &saved)
+                  .rfind("HTTP/1.1 400", 0),
+              0u);
+    EXPECT_FALSE(saved);
+}
+
+// RomM from a phone: the address saved (made a base address), a code left
+// for Xiboca to pair with, a new server forgetting the old token.
+TEST(KeyPage, TakesRommsAddressAndPairingCode)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page-romm";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    std::remove((dir + "/keys.txt").c_str());
+    bool saved = false;
+    std::string page = orion::answer_key_request(
+        "POST /romm HTTP/1.1\r\n\r\nromm_url=192.168.1.20%3A8080&romm_code=AB12CD", dir, &saved);
+    EXPECT_TRUE(saved);
+    EXPECT_NE(page.find("pairing now"), std::string::npos);
+    EXPECT_EQ(orion::read_service_key(dir, orion::kRommUrl), "http://192.168.1.20:8080");
+    EXPECT_EQ(orion::read_service_key(dir, orion::kRommPairCode), "AB12CD");
+    EXPECT_NE(orion::answer_key_request("GET / HTTP/1.1\r\n\r\n", dir, &saved)
+                  .find("http://192.168.1.20:8080, not paired yet."),
+              std::string::npos);
+
+    ASSERT_TRUE(orion::write_service_key(dir, orion::kRommToken, "rmm_token").empty());
+    orion::answer_key_request("POST /romm HTTP/1.1\r\n\r\nromm_url=https%3A%2F%2Fgames.example.com",
+                              dir, &saved);
+    EXPECT_EQ(orion::read_service_key(dir, orion::kRommUrl), "https://games.example.com");
+    EXPECT_EQ(orion::read_service_key(dir, orion::kRommToken), ""); // another server
+
+    page = orion::answer_key_request("POST /romm HTTP/1.1\r\n\r\nromm_url=not%20an%20address", dir,
+                                     &saved);
+    EXPECT_NE(page.find("not an address"), std::string::npos);
+    EXPECT_EQ(orion::answer_key_request("POST /romm HTTP/1.1\r\n\r\nromm_url=", dir, &saved)
+                  .rfind("HTTP/1.1 400", 0),
+              0u);
+}
+
+int connect_to(int port)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<std::uint16_t>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    timeval limit = {3, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    if (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0)
+    {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+std::string read_all(int fd)
+{
+    std::string text;
+    char buffer[4096];
+    for (;;)
+    {
+        const ssize_t got = ::recv(fd, buffer, sizeof(buffer), 0);
+        if (got <= 0)
+            break;
+        text.append(buffer, static_cast<std::size_t>(got));
+    }
+    return text;
+}
+
+// A form is taken from the page itself, not from another website open in
+// the same browser, nor from a name made to point at the console.
+TEST(KeyPage, TakesFormsOnlyFromItself)
+{
+    const auto post = [](const std::string &headers)
+    { return "POST /key HTTP/1.1\r\n" + headers + "\r\nsteamgriddb=abc"; };
+    EXPECT_TRUE(orion::form_from_this_page(post("")));
+    EXPECT_TRUE(orion::form_from_this_page(
+        post("Host: 192.168.1.50:8765\r\norigin: http://192.168.1.50:8765\r\n")));
+    EXPECT_FALSE(orion::form_from_this_page(
+        post("Host: 192.168.1.50:8765\r\nOrigin: https://elsewhere.example\r\n")));
+    EXPECT_FALSE(orion::form_from_this_page(
+        post("Host: 192.168.1.50:8765\r\nOrigin: http://192.168.1.60:8765\r\n")));
+    EXPECT_FALSE(orion::form_from_this_page(
+        post("Host: rebound.example:8765\r\nOrigin: http://rebound.example:8765\r\n")));
+    EXPECT_FALSE(orion::form_from_this_page(post("Host: 192.168.1.50:8765\r\nOrigin: null\r\n")));
+
+    const std::string dir = ::testing::TempDir() + "hui-key-origin";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    orion::write_service_key(dir, orion::kSteamGridDb, "");
+    bool saved = false;
+    const std::string refused = orion::answer_key_request(
+        post("Host: 192.168.1.50:8765\r\nOrigin: https://elsewhere.example\r\n"), dir, &saved);
+    EXPECT_EQ(refused.rfind("HTTP/1.1 403", 0), 0u);
+    EXPECT_FALSE(saved);
+    EXPECT_TRUE(orion::read_service_key(dir, orion::kSteamGridDb).empty());
+}
+
+// POST /smb adds a network drive: its address read either way, its password
+// kept in keys.txt and never on the page; a bad address adds nothing.
+TEST(KeyPage, AddsANetworkDrive)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page-smb";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    std::remove((dir + "/shares.json").c_str());
+    std::remove((dir + "/keys.txt").c_str());
+    bool saved = true;
+    bool shares = false;
+    const std::string body = "smb_address=%5C%5Cnas%5Cgames%5Croms&smb_user=player&"
+                             "smb_password=hunter2";
+    const std::string post =
+        "POST /smb HTTP/1.1\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    const std::string page = orion::answer_key_request(post, dir, &saved, &shares);
+    EXPECT_FALSE(saved);
+    EXPECT_TRUE(shares);
+    EXPECT_NE(page.find("it is added"), std::string::npos);
+    EXPECT_NE(page.find("data-tab=\"smb\""), std::string::npos); // the answer opens its tab
+    EXPECT_EQ(page.find("hunter2"), std::string::npos);
+    EXPECT_NE(page.find("\\\\nas\\games\\roms"), std::string::npos); // listed now
+    const std::vector<orion::Share> added = orion::load_shares(dir);
+    ASSERT_EQ(added.size(), 1u);
+    EXPECT_EQ(added[0].server, "nas");
+    EXPECT_EQ(added[0].folder, "roms");
+    EXPECT_EQ(added[0].user, "player");
+    EXPECT_EQ(orion::read_service_key(dir, orion::share_password_key(added[0].id)), "hunter2");
+
+    const std::string bad = "smb_address=nas";
+    orion::answer_key_request(
+        "POST /smb HTTP/1.1\r\nContent-Length: " + std::to_string(bad.size()) + "\r\n\r\n" + bad,
+        dir, &saved, &shares);
+    EXPECT_FALSE(shares);
+    EXPECT_EQ(orion::load_shares(dir).size(), 1u);
+}
+
+// With a check, a drive that does not open is not kept, and the page says
+// why in plain words; one that opens is.
+TEST(KeyPage, TriesANetworkDriveBeforeAddingIt)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page-smb-check";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    std::remove((dir + "/shares.json").c_str());
+    std::string asked;
+    bool opens = false;
+    const orion::SmbLister check = [&](const hui::sys::SmbLogin &login, const std::string &folder,
+                                       int, std::size_t, std::vector<hui::sys::SmbEntry> *,
+                                       std::string *error)
+    {
+        asked = login.server + "|" + login.share + "|" + folder + "|" + login.password;
+        if (!opens)
+            *error = "Session setup failed (STATUS_ACCOUNT_RESTRICTION)";
+        return opens;
+    };
+    const std::string body = "smb_address=%5C%5Cmedia-pc%5CGames.&smb_user=me&smb_password=";
+    const std::string post =
+        "POST /smb HTTP/1.1\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    bool saved = false;
+    bool shares = true;
+    const std::string refused = orion::answer_key_request(post, dir, &saved, &shares, &check);
+    EXPECT_EQ(asked, "media-pc|Games||"); // the full stop typed after it is gone
+    EXPECT_FALSE(shares);
+    EXPECT_TRUE(orion::load_shares(dir).empty());
+    EXPECT_NE(refused.find("empty password"), std::string::npos);
+    opens = true;
+    orion::answer_key_request(post, dir, &saved, &shares, &check);
+    EXPECT_TRUE(shares);
+    EXPECT_EQ(orion::load_shares(dir).size(), 1u);
+}
+
+// The page and the keys file carry the app's own name, Xiboca, never ORION.
+TEST(KeyPage, NamesTheAppXiboca)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page-name";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    std::remove((dir + "/keys.txt").c_str());
+    bool saved = false;
+    const std::string page =
+        orion::answer_key_request("GET / HTTP/1.1\r\nHost: x\r\n\r\n", dir, &saved);
+    EXPECT_NE(page.find("<title>Xiboca</title>"), std::string::npos);
+    EXPECT_NE(page.find("<h1>Xiboca</h1>"), std::string::npos);
+    EXPECT_EQ(page.find("ORION"), std::string::npos);
+    ASSERT_TRUE(orion::write_service_key(dir, orion::kSteamGridDb, "k").empty());
+    std::string keys;
+    ASSERT_TRUE(save::read_file(dir + "/keys.txt", &keys));
+    EXPECT_EQ(keys.find("ORION"), std::string::npos);
+}
+
+// RomM is not offered until there is a server, or it is asked for.
+TEST(KeyPage, RommHasATabOnlyWhenItIsUsed)
+{
+    const std::string dir = ::testing::TempDir() + "key-page-tabs";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    std::remove((dir + "/keys.txt").c_str());
+    bool saved = false;
+    const std::string plain = orion::answer_key_request("GET / HTTP/1.1\r\n\r\n", dir, &saved);
+    EXPECT_EQ(plain.find("RomM"), std::string::npos);
+    EXPECT_NE(plain.find("data-tab=\"smb\""), std::string::npos); // games come first
+    EXPECT_NE(
+        orion::answer_key_request("GET /romm HTTP/1.1\r\n\r\n", dir, &saved).find("href=\"#romm\""),
+        std::string::npos);
+}
+
+// GET /logs: Xiboca's logs as a ZIP to save, the newest part of a long one,
+// and never the keys.
+TEST(KeyPage, HandsOverTheLogsWithoutTheKeys)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page-logs";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    ASSERT_TRUE(save::write_atomic(dir + "/boot.txt", "booted\n").empty());
+    ASSERT_TRUE(
+        save::write_atomic(dir + "/art.txt", std::string(600u << 10, 'a') + "end\n").empty());
+    ASSERT_TRUE(orion::write_service_key(dir, orion::kSteamGridDb, "secret-key").empty());
+    bool saved = true;
+    const std::string answer =
+        orion::answer_key_request("GET /logs HTTP/1.1\r\nHost: x\r\n\r\n", dir, &saved);
+    EXPECT_FALSE(saved);
+    EXPECT_EQ(answer.rfind("HTTP/1.1 200 OK", 0), 0u);
+    EXPECT_NE(answer.find("Content-Type: application/zip"), std::string::npos);
+    EXPECT_NE(answer.find("filename=\"xiboca-logs.zip\""), std::string::npos);
+    EXPECT_EQ(answer.find("secret-key"), std::string::npos);
+    const std::string zip = answer.substr(answer.find("\r\n\r\n") + 4);
+    EXPECT_NE(zip.find("xiboca-logs/boot.txt"), std::string::npos);
+    EXPECT_EQ(zip.find("xiboca-logs/keys.txt"), std::string::npos);
+    EXPECT_LT(zip.size(), 525u << 10); // stored as they are: the old part is left out
+    EXPECT_NE(zip.find("(the first "), std::string::npos);
+    EXPECT_NE(zip.find("aaaend\n"), std::string::npos);
+    // The page links to it.
+    EXPECT_NE(orion::answer_key_request("GET / HTTP/1.1\r\n\r\n", dir, &saved).find("/logs"),
+              std::string::npos);
+}
+
+// As a browser does it: a spare connection that stays quiet, then the page
+// on another. The page comes at once, and the quiet one is never answered
+// (a browser takes an answer there for its next request: "Only the form is
+// taken" on the first visit).
+TEST(KeyPage, ServesThePagePastAQuietConnection)
+{
+    const std::string dir = ::testing::TempDir() + "orion-key-page-server";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    orion::KeyPage page;
+    int port = 0;
+    for (int candidate = 39062; candidate < 39100 && port == 0; ++candidate)
+    {
+        if (page.start(dir, candidate))
+            port = candidate;
+    }
+    ASSERT_NE(port, 0);
+    const int quiet = connect_to(port);
+    ASSERT_GE(quiet, 0);
+    const int asking = connect_to(port);
+    ASSERT_GE(asking, 0);
+    const std::string get = "GET / HTTP/1.1\r\nHost: console\r\n\r\n";
+    ASSERT_EQ(::send(asking, get.data(), get.size(), 0), static_cast<ssize_t>(get.size()));
+    const std::string answer = read_all(asking);
+    EXPECT_EQ(answer.rfind("HTTP/1.1 200 OK", 0), 0u);
+    ::close(asking);
+    // The quiet one: closed when the page stops, with nothing said.
+    page.stop();
+    EXPECT_TRUE(read_all(quiet).empty());
+    ::close(quiet);
+}
+
+} // namespace
+} // namespace hui
