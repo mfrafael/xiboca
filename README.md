@@ -9,6 +9,9 @@
 Your PS5 and PS4 games, homebrew and emulated games in one library.<br>
 A swipe across the touchpad changes the dashboard, on any screen.
 
+<a href="https://mfrafael.github.io/xiboca/"><img src="docs/images/button-demo.svg" height="52" alt="Play the demo"></a>
+<a href="https://github.com/mfrafael/xiboca/releases/latest"><img src="docs/images/button-download.svg" height="52" alt="Download"></a>
+
 [What it does](#what-it-does) · [Install](#install) · [Buttons](#buttons) · [Languages](docs/LANGUAGES.md) · [Building it](#building-it) · [Credits](#credits-and-licence)
 
 </div>
