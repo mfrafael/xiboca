@@ -76,7 +76,7 @@ TEST_F(SettingsScreenTest, OpensOnTheTilesPage)
 // Chosen, the page itself is in it at once.
 TEST_F(SettingsScreenTest, LanguageIsChosenInSystem)
 {
-    const int last = 3; // after the boot video, the buttons and the controls
+    const int last = 4; // after the boot video, the buttons, the scrolling and the controls
     const std::string file = ::testing::TempDir() + "xx.json";
     save::write_atomic(file, R"({"language": "Xx", "words": {"Language": "Yy"}})");
     context_.languages = {{"en", "English", ""}, {"xx", "Xx", file}};
@@ -93,6 +93,24 @@ TEST_F(SettingsScreenTest, LanguageIsChosenInSystem)
     step(nav(Direction::left));
     EXPECT_EQ(settings_.language, "en");
     EXPECT_EQ(row_label(last), "Language");
+}
+
+TEST_F(SettingsScreenTest, EndlessScrollingIsOffUntilChosen)
+{
+    screen_.open(context_, looks::Role::system, feedback_);
+    while (row_label(screen_.focus()) != "Endless scrolling")
+    {
+        const int at = screen_.focus();
+        step(nav(Direction::down));
+        ASSERT_NE(screen_.focus(), at);
+    }
+    EXPECT_FALSE(settings_.endless);
+    context_.settings_changed = false;
+    step(nav(Direction::right));
+    EXPECT_TRUE(settings_.endless);
+    EXPECT_TRUE(context_.settings_changed);
+    step(nav(Direction::left));
+    EXPECT_FALSE(settings_.endless);
 }
 
 TEST_F(SettingsScreenTest, ControlsOpensTheHelp)

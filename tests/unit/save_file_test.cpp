@@ -117,11 +117,11 @@ TEST(SaveFile, ReadsALargeFileIntoAStringOfItsSize)
     EXPECT_LE(data.capacity(), data.size() + 64u); // the allocator's rounding
 }
 
-// What the versions before 6 wrote: no language.
+// What the versions before 6 wrote: no language, and no endless scrolling.
 std::string before_language(const hui::Settings &settings)
 {
     std::string data = hui::encode_settings(settings);
-    data.resize(data.size() - 1 - settings.language.size());
+    data.resize(data.size() - 2 - settings.language.size());
     return data;
 }
 
@@ -142,6 +142,7 @@ TEST(Settings, RoundTripsEveryField)
     settings.title_volume = 9;
     settings.title_order = 4;
     settings.language = "pt-BR";
+    settings.endless = true;
     hui::Settings read;
     ASSERT_TRUE(hui::decode_settings(hui::encode_settings(settings), &read));
     EXPECT_EQ(read.music_volume, 3);
@@ -158,6 +159,7 @@ TEST(Settings, RoundTripsEveryField)
     EXPECT_EQ(read.title_volume, 9);
     EXPECT_EQ(read.title_order, 4);
     EXPECT_EQ(read.language, "pt-BR");
+    EXPECT_TRUE(read.endless);
     EXPECT_FLOAT_EQ(hui::Settings::gain(10), 1.0f);
     EXPECT_FLOAT_EQ(hui::Settings::gain(0), 0.0f);
 }
@@ -191,6 +193,19 @@ TEST(Settings, ReadsTheFormatBeforeTitleOrder)
     ASSERT_TRUE(hui::decode_settings(data, &read));
     EXPECT_EQ(read.title_volume, 9);
     EXPECT_EQ(read.title_order, hui::Settings{}.title_order);
+}
+
+TEST(Settings, ReadsTheFormatBeforeEndlessScrolling)
+{
+    hui::Settings settings;
+    settings.language = "pt-BR";
+    std::string data = hui::encode_settings(settings);
+    data[0] = 6; // version 6
+    data.pop_back();
+    hui::Settings read;
+    ASSERT_TRUE(hui::decode_settings(data, &read));
+    EXPECT_EQ(read.language, "pt-BR");
+    EXPECT_FALSE(read.endless);
 }
 
 TEST(Settings, ClampsOutOfRangeValuesAndRejectsGarbage)

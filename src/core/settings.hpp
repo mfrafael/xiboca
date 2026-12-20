@@ -46,6 +46,8 @@ struct Settings
     bool xbox_glyphs = true;
     // The language's code, the name of its file (looks/languages.hpp).
     std::string language = "en";
+    // After a channel's last title comes its first (looks/endless.hpp).
+    bool endless = false;
 
     struct Resolution
     {

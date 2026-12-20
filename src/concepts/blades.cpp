@@ -33,6 +33,7 @@
 #include "looks/blades.hpp"
 #include "looks/buttons.hpp"
 #include "looks/content.hpp"
+#include "looks/endless.hpp"
 #include "looks/gallery.hpp"
 #include "looks/help.hpp"
 #include "looks/launch.hpp"
@@ -581,11 +582,12 @@ class Blades final : public app::Concept
         const int at = page_row();
         if (at < 0)
             return;
-        const int first = looks::blades::first_shown(at, page_size());
+        const bool round = looks::endless::goes_round(context_.settings, *section);
+        const int first = looks::blades::first_shown(at, page_size(), round);
         const int end = first + looks::blades::kPageRows + 1;
-        looks::want_icons(context_, *section, first - 1, end);
-        looks::want_square(context_, *section, first - 1, end);
-        looks::want_sharp(context_, *section, at - 3, at + 4, at);
+        looks::want_icons(context_, *section, first - 1, end, round);
+        looks::want_square(context_, *section, first - 1, end, round);
+        looks::want_sharp(context_, *section, at - 3, at + 4, at, {}, round);
     }
 
     // ---- moving ----
@@ -680,8 +682,13 @@ class Blades final : public app::Concept
     void step_row(const InputFrame &input, app::Feedback &feedback)
     {
         int &row = row_[static_cast<std::size_t>(slot_)];
-        const int next = row + (input.nav == Direction::down ? 1 : -1);
-        if (next < 0 || next >= row_count(slot_))
+        // A few titles are all here; with more, the page of them goes round.
+        const bool round =
+            !opens_page(slot_) &&
+            looks::endless::goes_round(context_.settings, lists_[static_cast<std::size_t>(slot_)]);
+        const int next = looks::endless::step(row, input.nav == Direction::down ? 1 : -1,
+                                              row_count(slot_), round);
+        if (next == row)
         {
             if (!input.nav_repeat)
                 feedback.play(audio::Cue::error);
@@ -715,17 +722,19 @@ class Blades final : public app::Concept
             return;
         const int at = page_row();
         const int count = page_size();
-        const int next = at + (input.nav == Direction::down ? 1 : -1);
+        const bool round = looks::endless::goes_round(context_.settings, *section);
+        const int next =
+            looks::endless::step(at, input.nav == Direction::down ? 1 : -1, count, round);
         const bool sideways = input.nav == Direction::left || input.nav == Direction::right;
-        if (sideways || at < 0 || next < 0 || next >= count)
+        if (sideways || at < 0 || next == at)
         {
             if (!input.nav_repeat)
                 feedback.play(audio::Cue::error);
             return;
         }
         // The panel slides with the focus, and stays when the list moves.
-        const int before = looks::blades::first_shown(at, count);
-        left_row_ = before == looks::blades::first_shown(next, count) ? at - before : -1;
+        const int before = looks::blades::first_shown(at, count, round);
+        left_row_ = before == looks::blades::first_shown(next, count, round) ? at - before : -1;
         index_[static_cast<std::size_t>(section_now())] = next;
         focus_seconds_ = 0.0;
         feedback.play(audio::Cue::focus);
@@ -1569,11 +1578,15 @@ class Blades final : public app::Concept
         const int count = page_size();
         if (at < 0)
             return;
-        const int first = looks::blades::first_shown(at, count);
-        const int end = std::min(count, first + looks::blades::kPageRows);
+        const bool round = looks::endless::goes_round(context_.settings, *section) &&
+                           count > looks::blades::kPageRows;
+        const int first = looks::blades::first_shown(at, count, round);
+        const int end = round ? first + looks::blades::kPageRows
+                              : std::min(count, first + looks::blades::kPageRows);
         const auto row = [&](int i)
         {
-            const looks::Entry &entry = section->entries[static_cast<std::size_t>(i)];
+            const looks::Entry &entry =
+                section->entries[static_cast<std::size_t>(looks::endless::wrap(i, count))];
             const float y = kPageTop + 45.0f * static_cast<float>(i - first);
             draw_row_button(list, kPageX, y, kPageRowW, i == at, i - first == left_row_);
             small_picture(list, entry, section->pictures,
@@ -1592,7 +1605,7 @@ class Blades final : public app::Concept
         }
         row(at);
         draw_panel(list, kPageX + kPageRowW + 15.0f, kPageTop, at - first, false);
-        draw_count(list, at, count, first, end);
+        draw_count(list, at, count, round || first > 0, round || end < count);
         draw_box(list, *section, section->entries[static_cast<std::size_t>(at)]);
         draw_legends(list, 141.0f, 570.0f, true, looks::switches_systems(section), true);
     }
@@ -1625,7 +1638,7 @@ class Blades final : public app::Concept
     }
 
     // Under the list: which of how many, and the skin's scroll arrows.
-    void draw_count(gfx::DrawList &list, int at, int count, int first, int end) const
+    void draw_count(gfx::DrawList &list, int at, int count, bool above, bool below) const
     {
         const float y = kPageTop + 45.0f * static_cast<float>(looks::blades::kPageRows) + 18.0f;
         ui::text(
@@ -1636,9 +1649,9 @@ class Blades final : public app::Concept
             control(list, visual, x, y - 13.0f, 27.0f, 27.0f,
                     xui::dashboard().frame_in(visual, "ScrollMore"));
         };
-        if (first > 0)
+        if (above)
             arrow("scr_ScrollEndUp", kPageX + 8.0f);
-        if (end < count)
+        if (below)
             arrow("scr_ScrollEndDown", kPageX + 36.0f);
     }
 

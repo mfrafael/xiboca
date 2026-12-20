@@ -98,6 +98,10 @@ covers and favorites are not in that folder, so they stay.
 
 Settings, System shows them as Xbox or as PlayStation buttons.
 
+Endless scrolling, in Settings, System, joins the ends of the lists: after the
+last game comes the first again. It starts off. In Metro, where moving past an
+end goes to the next section, L2 and R2 do that while it is on.
+
 ## Where your games are
 
 Settings, **Game Locations** adds and removes places: a folder on this

@@ -15,8 +15,9 @@ namespace hui
 namespace
 {
 // 2 added title_volume at the end, 3 title_order, 4 boot_video and
-// xbox_glyphs, 5 boot_intro, 6 language; older files read with their defaults.
-constexpr std::uint8_t kVersion = 6;
+// xbox_glyphs, 5 boot_intro, 6 language, 7 endless; older files read with
+// their defaults.
+constexpr std::uint8_t kVersion = 7;
 constexpr std::size_t kLongestCode = 32;
 } // namespace
 
@@ -44,6 +45,7 @@ std::string encode_settings(const Settings &settings)
     w.put(static_cast<std::uint8_t>(language.size()));
     for (const char c : language)
         w.put(static_cast<std::uint8_t>(c));
+    w.put_bool(settings.endless);
     return w.data();
 }
 
@@ -85,6 +87,8 @@ bool decode_settings(std::string_view data, Settings *settings)
         for (std::size_t i = 0; i < length; ++i)
             s.language += static_cast<char>(r.get<std::uint8_t>());
     }
+    if (version >= 7)
+        s.endless = r.get_bool();
     if (!r.finished())
         return false;
     *settings = s;

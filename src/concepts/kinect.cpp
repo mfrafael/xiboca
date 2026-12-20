@@ -23,6 +23,7 @@
 #include "core/tween.hpp"
 #include "looks/buttons.hpp"
 #include "looks/content.hpp"
+#include "looks/endless.hpp"
 #include "looks/gallery.hpp"
 #include "looks/help.hpp"
 #include "looks/light_panels.hpp"
@@ -289,16 +290,18 @@ class Kinect final : public app::Concept
         const looks::Section &section = sections_[static_cast<std::size_t>(active_)];
         int &index = index_[static_cast<std::size_t>(active_)];
         const int count = static_cast<int>(section.entries.size());
+        const bool round = looks::endless::goes_round(context_.settings, section);
         if (section.pictures)
-            looks::want_icons(context_, section, index - 2, index + 8);
+            looks::want_icons(context_, section, index - 2, index + 8, round);
         // Every cover on the screen, and the next to come.
-        looks::want_sharp(context_, section, index - 2, index + 6, index);
+        looks::want_sharp(context_, section, index - 2, index + 6, index, {}, round);
         if (input.nav == Direction::right || input.nav == Direction::left)
         {
             const int step = input.nav == Direction::right ? 1 : -1;
-            if (index + step >= 0 && index + step < count)
+            const int next = looks::endless::step(index, step, count, round);
+            if (next != index)
             {
-                index += step;
+                index = next;
                 feedback.play(step > 0 ? audio::Cue::focus : audio::Cue::flip);
                 aim();
             }
@@ -330,6 +333,7 @@ class Kinect final : public app::Concept
         if (input.is_pressed(Action::back))
             feedback.play(audio::Cue::back);
 
+        aim(); // Endless scrolling can have been switched meanwhile
         for (TileMotion &motion : motions_)
             motion.update(dt);
         names_.update(looks::focused_entry(sections_, index_, active_), dt);
@@ -539,20 +543,43 @@ class Kinect final : public app::Concept
     void rebuild()
     {
         const looks::Section &section = sections_[static_cast<std::size_t>(active_)];
-        const int index = index_[static_cast<std::size_t>(active_)];
         motions_.assign(section.entries.size(), TileMotion{});
+        offsets_.resize(section.entries.size());
         for (std::size_t i = 0; i < motions_.size(); ++i)
-            motions_[i].snap(place_of(static_cast<int>(i) - index, section.pictures,
+        {
+            offsets_[i] = offset_of(static_cast<int>(i));
+            motions_[i].snap(place_of(offsets_[i], section.pictures,
                                       looks::square_tiles(section) ? 1.0f : kNarrow));
+        }
     }
 
     void aim()
     {
         const looks::Section &section = sections_[static_cast<std::size_t>(active_)];
-        const int index = index_[static_cast<std::size_t>(active_)];
+        const float narrow = looks::square_tiles(section) ? 1.0f : kNarrow;
         for (std::size_t i = 0; i < motions_.size(); ++i)
-            motions_[i].aim(place_of(static_cast<int>(i) - index, section.pictures,
-                                     looks::square_tiles(section) ? 1.0f : kNarrow));
+        {
+            const int offset = offset_of(static_cast<int>(i));
+            const int before = std::exchange(offsets_[i], offset);
+            if (std::abs(offset - before) > 1)
+            {
+                // Round to the other end: it comes in from past it.
+                Place past =
+                    place_of(offset + (offset > before ? 1 : -1), section.pictures, narrow);
+                past.opacity = 0.0f;
+                motions_[i].snap(past);
+            }
+            motions_[i].aim(place_of(offset, section.pictures, narrow));
+        }
+    }
+
+    // Tile i from the focus, along the open row.
+    int offset_of(int i) const
+    {
+        const looks::Section &section = sections_[static_cast<std::size_t>(active_)];
+        return looks::endless::offset(i, index_[static_cast<std::size_t>(active_)],
+                                      static_cast<int>(section.entries.size()), 6,
+                                      looks::endless::goes_round(context_.settings, section));
     }
 
     static void picture(gfx::DrawList &list, const looks::Picture &p, const Rect &r, Color tint)
@@ -586,7 +613,7 @@ class Kinect final : public app::Concept
         for (std::size_t i = 0; i < order.size(); ++i)
             order[i] = static_cast<int>(i);
         std::sort(order.begin(), order.end(),
-                  [&](int l, int r) { return std::abs(l - index) > std::abs(r - index); });
+                  [&](int l, int r) { return std::abs(offset_of(l)) > std::abs(offset_of(r)); });
         for (const int i : order)
         {
             const TileMotion &m = motions_[static_cast<std::size_t>(i)];
@@ -818,6 +845,7 @@ class Kinect final : public app::Concept
     int active_ = 0;
     bool arriving_ = false; // enter() ran: go to the player's place
     std::vector<TileMotion> motions_;
+    std::vector<int> offsets_; // where each tile was aimed, from the focus
     tween::Spring channel_slide_;
     float channel_fade_ = 1.0f;
     tween::Spring row_slide_;

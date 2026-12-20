@@ -148,7 +148,10 @@ void draw_backing(gfx::DrawList &list, const Art &art, const gfx::Rect &frame);
 
 // Emulator games get their pictures uploaded only when about to be seen
 // (library/icon.hpp): asks for those of entries [first, last), each once.
-void want_icons(app::Context &context, const Section &section, int first, int last);
+// `round`: places past an end are those from the other (looks/endless.hpp);
+// so for the two below.
+void want_icons(app::Context &context, const Section &section, int first, int last,
+                bool round = false);
 
 // The titles of entries [first, last) are shown large: their pictures come
 // from sharp copies (library::kSharpSize, 1024 px a side) while they are, and
@@ -157,7 +160,7 @@ void want_icons(app::Context &context, const Section &section, int first, int la
 // 4K screen shows soft. A section of tiles asks for none. They are read from
 // the focus outward, and one read ahead is sharp when the focus comes to it.
 void want_sharp(app::Context &context, const Section &section, int first, int last, int focus,
-                library::SharpSize size = {});
+                library::SharpSize size = {}, bool round = false);
 // What a small square shows for a title (Blades' card and list), always
 // square: its usual picture when that is square, else its square picture
 // (Title::square_texture), else its usual picture as Context::square_fallback
@@ -166,6 +169,7 @@ Art square_art_of(const app::Context &context, const Entry &entry);
 // The entries first..last whose square pictures are to be kept loaded
 // (Context::square_icons): the ones that have one. Each call replaces what
 // the one before asked for: everything on screen goes in one.
-void want_square(app::Context &context, const Section &section, int first, int last);
+void want_square(app::Context &context, const Section &section, int first, int last,
+                 bool round = false);
 
 } // namespace hui::looks

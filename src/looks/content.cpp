@@ -5,6 +5,7 @@
 #include "looks/content.hpp"
 
 #include "core/i18n.hpp"
+#include "looks/endless.hpp"
 #include "looks/more.hpp"
 #include "looks/order.hpp"
 
@@ -13,6 +14,7 @@
 #include "library/library.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 #include <cmath>
 
@@ -491,13 +493,23 @@ gfx::Rect fit(const gfx::Rect &frame, float aspect)
     return {frame.x + (frame.w - w) / 2.0f, frame.y + (frame.h - h) / 2.0f, w, h};
 }
 
-void want_icons(app::Context &context, const Section &section, int first, int last)
+// The places first..last of a channel: those it has, or with `round` as many
+// as it has, counted on past its ends (endless::wrap gives the title).
+static std::pair<int, int> places(int first, int last, int count, bool round)
+{
+    if (round)
+        return {first, std::min(last, first + count)};
+    return {std::max(0, first), std::min(count, last)};
+}
+
+void want_icons(app::Context &context, const Section &section, int first, int last, bool round)
 {
     const std::vector<library::Title> &titles = context.library.titles;
     const int count = static_cast<int>(section.entries.size());
-    for (int i = std::max(0, first); i < std::min(count, last); ++i)
+    const auto [from, to] = places(first, last, count, round);
+    for (int i = from; i < to; ++i)
     {
-        const int at = section.entries[static_cast<std::size_t>(i)].title_at;
+        const int at = section.entries[static_cast<std::size_t>(endless::wrap(i, count))].title_at;
         if (at < 0 || static_cast<std::size_t>(at) >= titles.size())
             continue;
         const library::Title &title = titles[static_cast<std::size_t>(at)];
@@ -510,17 +522,26 @@ void want_icons(app::Context &context, const Section &section, int first, int la
 }
 
 void want_sharp(app::Context &context, const Section &section, int first, int last, int focus,
-                library::SharpSize size)
+                library::SharpSize size, bool round)
 {
     std::vector<std::string> sharp;
     const std::vector<library::Title> &titles = context.library.titles;
-    first = std::max(0, first);
-    last = std::min(static_cast<int>(section.entries.size()), last);
+    const int count = static_cast<int>(section.entries.size());
+    if (round)
+        focus = first + endless::wrap(focus - first, count); // its place in these
+    if (round && last - first > count)
+    {
+        // Each once, those nearest the focus.
+        first = std::max(first, focus - count / 2);
+        last = first + count;
+    }
+    else
+        std::tie(first, last) = places(first, last, count, round);
     const auto want = [&](int i)
     {
         if (i < first || i >= last)
             return;
-        const int at = section.entries[static_cast<std::size_t>(i)].title_at;
+        const int at = section.entries[static_cast<std::size_t>(endless::wrap(i, count))].title_at;
         if (at >= 0 && static_cast<std::size_t>(at) < titles.size())
             sharp.push_back(titles[static_cast<std::size_t>(at)].id);
     };
@@ -576,14 +597,15 @@ Art square_art_of(const app::Context &context, const Entry &entry)
     return art;
 }
 
-void want_square(app::Context &context, const Section &section, int first, int last)
+void want_square(app::Context &context, const Section &section, int first, int last, bool round)
 {
     std::vector<std::string> square;
     const std::vector<library::Title> &titles = context.library.titles;
     const int count = static_cast<int>(section.entries.size());
-    for (int i = std::max(0, first); section.pictures && i < std::min(count, last); ++i)
+    const auto [from, to] = places(first, last, count, round);
+    for (int i = from; section.pictures && i < to; ++i)
     {
-        const int at = section.entries[static_cast<std::size_t>(i)].title_at;
+        const int at = section.entries[static_cast<std::size_t>(endless::wrap(i, count))].title_at;
         if (at >= 0 && static_cast<std::size_t>(at) < titles.size() &&
             !titles[static_cast<std::size_t>(at)].square_icon.empty())
             square.push_back(titles[static_cast<std::size_t>(at)].id);

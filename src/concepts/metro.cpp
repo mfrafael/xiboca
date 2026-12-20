@@ -24,6 +24,7 @@
 #include "looks/buttons.hpp"
 #include "library/icon.hpp"
 #include "looks/content.hpp"
+#include "looks/endless.hpp"
 #include "looks/gallery.hpp"
 #include "looks/help.hpp"
 #include "looks/light_panels.hpp"
@@ -223,13 +224,18 @@ class Metro final : public app::Concept
         const int left = static_cast<int>(std::floor(-scroll_.target / step)) - 2;
         const int right = static_cast<int>(std::ceil((kW - scroll_.target) / step)) + 2;
         if (section.pictures)
-            looks::want_icons(context_, section, left * kRows, right * kRows);
+            looks::want_icons(context_, section, left * kRows, right * kRows, joined());
         looks::want_sharp(
             context_, section, left * kRows, right * kRows, index,
-            {menu_.is_open() ? library::kSharpSize : library::kTileSize, library::kTileSize});
+            {menu_.is_open() ? library::kSharpSize : library::kTileSize, library::kTileSize},
+            joined());
         const int column = index / kRows;
         const int row = index % kRows;
         const int last_column = (count - 1) / kRows;
+        // Going round, the ends lead to each other, and only L2 and R2 to
+        // the channels beside.
+        const bool round =
+            looks::endless::goes_round(context_.settings, section) && last_column > 0;
         int next = index;
         int section_step = 0;
         switch (input.nav)
@@ -245,12 +251,16 @@ class Metro final : public app::Concept
         case Direction::right:
             if (column < last_column)
                 next = std::min(index + kRows, count - 1);
+            else if (round)
+                next = row;
             else if (!input.nav_repeat)
                 section_step = 1;
             break;
         case Direction::left:
             if (column > 0)
                 next = index - kRows;
+            else if (round)
+                next = std::min(last_column * kRows + row, count - 1);
             else if (!input.nav_repeat)
                 section_step = -1;
             break;
@@ -289,6 +299,13 @@ class Metro final : public app::Concept
 
         names_.update(looks::focused_entry(sections_, index_, active_), dt);
         scroll_.target = scroll_target();
+        if (joined())
+        {
+            // The same place, a round nearer: the numbers stay small.
+            const float laps = std::floor(scroll_.target / round_width()) + 1.0f;
+            scroll_.target -= laps * round_width();
+            scroll_.value -= laps * round_width();
+        }
         scroll_.update(dt, kOmega);
         focus_.target = static_cast<float>(index_[static_cast<std::size_t>(active_)]);
         focus_.update(dt, 30.0f);
@@ -492,6 +509,8 @@ class Metro final : public app::Concept
         grid_fade_.snap(0.0f);
         grid_fade_.target = 1.0f;
         pivot_fade_ = 0.0f;
+        if (joined())
+            scroll_.target = kLeft; // from the first column, as the ends have it
         scroll_.snap(scroll_target());
         focus_.snap(static_cast<float>(index_[static_cast<std::size_t>(active_)]));
     }
@@ -522,12 +541,37 @@ class Metro final : public app::Concept
             return (kW - total) / 2.0f;
         const int column = index_[static_cast<std::size_t>(active_)] / kRows;
         float scroll = scroll_.target;
+        if (joined())
+        {
+            // The column's nearest place to what is shown.
+            const float lap = round_width();
+            float at = scroll + static_cast<float>(column) * step;
+            at -= std::round((at + width / 2.0f - kW / 2.0f) / lap) * lap;
+            return scroll + std::clamp(at, kLeft, kRight - width) - at;
+        }
         const float x = scroll + static_cast<float>(column) * step;
         if (x < kLeft)
             scroll = kLeft - static_cast<float>(column) * step;
         if (x + width > kRight)
             scroll = kRight - width - static_cast<float>(column) * step;
         return std::clamp(scroll, kRight - total, kLeft);
+    }
+
+    // All the columns, side by side.
+    float round_width() const
+    {
+        const int count =
+            static_cast<int>(sections_[static_cast<std::size_t>(active_)].entries.size());
+        return static_cast<float>((count + kRows - 1) / kRows) * (tile_width() + kGap);
+    }
+    // Going round, the last column is drawn beside the first, when there are
+    // enough to fill the screen with no title on it twice. With fewer the
+    // focus goes round and the grid comes back.
+    bool joined() const
+    {
+        const looks::Section &section = sections_[static_cast<std::size_t>(active_)];
+        return looks::endless::goes_round(context_.settings, section) &&
+               round_width() >= kW + tile_width() + kGap;
     }
 
     void draw_pivot(gfx::DrawList &list) const
@@ -554,10 +598,13 @@ class Metro final : public app::Concept
         const float width = tile_width();
         const float step = width + kGap;
         list.push_opacity(tween::clamp01(grid_fade_.value));
+        const float lap = joined() ? round_width() : 0.0f;
         const auto rect_of = [&](int i)
         {
-            const float x =
-                scroll_.value + grid_slide_.value + static_cast<float>(i / kRows) * step;
+            float x = scroll_.value + static_cast<float>(i / kRows) * step;
+            if (lap > 0.0f) // the one of its places nearest the screen's middle
+                x -= std::round((x + width / 2.0f - kW / 2.0f) / lap) * lap;
+            x += grid_slide_.value;
             const float y = kTop + static_cast<float>(i % kRows) * (kTile + kGap);
             return Rect{x, y, width, kTile};
         };

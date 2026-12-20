@@ -157,8 +157,10 @@ std::pair<int, int> names_shown(const std::vector<float> &widths, float gap, int
     return {first, end};
 }
 
-int first_shown(int at, int count)
+int first_shown(int at, int count, bool round)
 {
+    if (round && count > kPageRows)
+        return at - kPageRows / 2 + 1;
     return std::clamp(at - kPageRows / 2 + 1, 0, std::max(0, count - kPageRows));
 }
 

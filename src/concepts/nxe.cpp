@@ -29,6 +29,7 @@
 #include "core/tween.hpp"
 #include "looks/buttons.hpp"
 #include "looks/content.hpp"
+#include "looks/endless.hpp"
 #include "looks/gallery.hpp"
 #include "looks/more.hpp"
 #include "looks/name_scroll.hpp"
@@ -132,11 +133,14 @@ struct Place
 
 // Tiles of a deck can differ in width: a cover keeps its own shape (a PS5
 // box portrait, a PS1 one square, a SNES one wide). `widths` are the
-// deck's at full size; tile `i` with the focus on `index`.
-Place place_of(int i, int index, const std::vector<float> &widths, Kind kind)
+// deck's at full size; the tile `offset` places from the focus on `index`,
+// counted on past the deck's ends when it goes round (looks/endless.hpp).
+Place place_of(int offset, int index, const std::vector<float> &widths, Kind kind)
 {
-    const int offset = i - index;
-    const float w0 = widths[static_cast<std::size_t>(i)];
+    const int count = static_cast<int>(widths.size());
+    const auto width = [&](int i)
+    { return widths[static_cast<std::size_t>(looks::endless::wrap(i, count))]; };
+    const float w0 = width(index + offset);
     if (offset < 0)
     {
         // A landscape tile leans out larger, as on the original; a portrait
@@ -151,8 +155,8 @@ Place place_of(int i, int index, const std::vector<float> &widths, Kind kind)
         return {kW + 20.0f, kScales[5], 0.0f};
     float x = kLeft;
     for (int step = 0; step < offset; ++step)
-        x += widths[static_cast<std::size_t>(index + step)] *
-             kScales[static_cast<std::size_t>(step)] * kOverlaps[static_cast<std::size_t>(step)];
+        x += width(index + step) * kScales[static_cast<std::size_t>(step)] *
+             kOverlaps[static_cast<std::size_t>(step)];
     return {x, kScales[static_cast<std::size_t>(offset)], 1.0f};
 }
 
@@ -360,8 +364,8 @@ class Nxe final : public app::Concept
         if (input.nav == Direction::right || input.nav == Direction::left)
         {
             const int step = input.nav == Direction::right ? 1 : -1;
-            const int next = channel.index + step;
-            if (next >= 0 && next < count)
+            const int next = looks::endless::step(channel.index, step, count, round(channel));
+            if (next != channel.index)
             {
                 channel.index = next;
                 feedback.play(step > 0 ? audio::Cue::focus : audio::Cue::flip);
@@ -646,9 +650,10 @@ class Nxe final : public app::Concept
             looks::want_sharp(context_, section, 0, 0, 0);
             return;
         }
-        looks::want_icons(context_, section, channel.index - 2, channel.index + 8);
+        looks::want_icons(context_, section, channel.index - 2, channel.index + 8, round(channel));
         // The focused tile is full size, those after it still large.
-        looks::want_sharp(context_, section, channel.index - 2, channel.index + 5, channel.index);
+        looks::want_sharp(context_, section, channel.index - 2, channel.index + 5, channel.index,
+                          {}, round(channel));
     }
 
     // The NXE's own tile for each role: a glossy pictogram on a slot of its
@@ -691,9 +696,11 @@ class Nxe final : public app::Concept
         const Channel &channel = current();
         const std::vector<float> widths = widths_of(channel);
         motions_.assign(channel.items.size(), TileMotion{});
+        offsets_.resize(channel.items.size());
         for (std::size_t i = 0; i < channel.items.size(); ++i)
         {
-            const Place p = place_of(static_cast<int>(i), channel.index, widths, channel.kind);
+            offsets_[i] = offset_of(channel, static_cast<int>(i));
+            const Place p = place_of(offsets_[i], channel.index, widths, channel.kind);
             if (snap)
                 motions_[i].snap(p);
             else
@@ -706,7 +713,29 @@ class Nxe final : public app::Concept
         const Channel &channel = current();
         const std::vector<float> widths = widths_of(channel);
         for (std::size_t i = 0; i < motions_.size() && i < widths.size(); ++i)
-            motions_[i].aim(place_of(static_cast<int>(i), channel.index, widths, channel.kind));
+        {
+            const int offset = offset_of(channel, static_cast<int>(i));
+            const int before = std::exchange(offsets_[i], offset);
+            if (std::abs(offset - before) > 1)
+            {
+                // Round to the other end: it comes in from past it.
+                Place past = place_of(offset + (offset > before ? 1 : -1), channel.index, widths,
+                                      channel.kind);
+                past.opacity = 0.0f;
+                motions_[i].snap(past);
+            }
+            motions_[i].aim(place_of(offset, channel.index, widths, channel.kind));
+        }
+    }
+
+    bool round(const Channel &channel) const
+    {
+        return context_.settings.endless && channel.kind == Kind::games;
+    }
+    int offset_of(const Channel &channel, int i) const
+    {
+        return looks::endless::offset(i, channel.index, static_cast<int>(channel.items.size()), 5,
+                                      round(channel));
     }
 
     // A tile's width at full size: a cover's own shape at the deck's height
@@ -845,14 +874,14 @@ class Nxe final : public app::Concept
         for (int i = 0; i < count; ++i)
             order[static_cast<std::size_t>(i)] = i;
         std::sort(order.begin(), order.end(), [&](int l, int r)
-                  { return std::abs(l - channel.index) > std::abs(r - channel.index); });
+                  { return std::abs(offset_of(channel, l)) > std::abs(offset_of(channel, r)); });
         for (const int i : order)
         {
             const TileMotion &m = motions_[static_cast<std::size_t>(i)];
             const float opacity = tween::clamp01(m.opacity.value);
             if (opacity <= 0.002f)
                 continue;
-            const int offset = i - channel.index;
+            const int offset = offset_of(channel, i);
             float scale = m.scale.value;
             if (offset == 0)
                 scale *= 1.0f + press_.value * 0.01f; // a small give when pressed
@@ -1130,6 +1159,7 @@ class Nxe final : public app::Concept
     int active_ = 0;
     bool arriving_ = false; // enter() ran: go to the player's place
     std::vector<TileMotion> motions_;
+    std::vector<int> offsets_; // where each tile was aimed, from the focus
     tween::Spring channel_slide_;
     float channel_fade_ = 1.0f;
     tween::Spring deck_slide_;

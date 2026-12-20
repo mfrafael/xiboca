@@ -130,9 +130,11 @@ int next_channel(const std::vector<Section> &sections, int slot, bool right);
 std::pair<int, int> names_shown(const std::vector<float> &widths, float gap, int at, float room);
 
 // The page's list: kPageRows in view, and the first of them with the focus
-// at `at` of count: near the middle, until the list's ends.
+// at `at` of count: near the middle, until the list's ends. A list longer
+// than the page that goes round has none (looks/endless.hpp): its rows are
+// counted on past them.
 inline constexpr int kPageRows = 8;
-int first_shown(int at, int count);
+int first_shown(int at, int count, bool round = false);
 
 // Where a slot's content starts, in the scene's units: the original's
 // header and the corner its list, card and tray are measured from

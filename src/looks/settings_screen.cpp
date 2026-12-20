@@ -135,6 +135,9 @@ void SettingsScreen::build(const app::Context &context)
             .description = tr("The Xbox 360 opening while the dashboard starts");
         form_.add_choice(kButtons, tr("Buttons"), {"Xbox", "PlayStation"}, s.xbox_glyphs ? 0 : 1)
             .description = tr("How the dashboard names the controller's buttons");
+        form_
+            .add_choice(kEndless, tr("Endless scrolling"), {tr("Off"), tr("On")}, s.endless ? 1 : 0)
+            .description = tr("After the last game comes the first again");
         form_.add_action(kControls, tr("Controls")).description =
             tr("What each button does. A click on the touchpad shows it too");
         std::vector<std::string> names;
@@ -586,6 +589,9 @@ void SettingsScreen::apply(app::Context &context, int id, ui::Event event, app::
         return;
     case kButtons:
         s.xbox_glyphs = form_.choice_index(kButtons) == 0;
+        break;
+    case kEndless:
+        s.endless = form_.choice_index(kEndless) == 1;
         break;
     default:
         return;

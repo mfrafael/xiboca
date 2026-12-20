@@ -17,6 +17,7 @@ enum : int
     kButtons,
     kControls,
     kLanguage,
+    kEndless,
     kLookRow = 50, // Dashboard: a row per look
     // Metadata's list: a row per source, then the shapes.
     kSourceRow = 100,
