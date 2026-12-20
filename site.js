@@ -14,6 +14,7 @@ function dress(index) {
   if (index === current) return;
   current = index;
   document.documentElement.dataset.look = looks[index];
+  document.querySelector(".play").hash = looks[index]; // the demo starts on it
   for (const button of buttons) button.setAttribute("aria-pressed", button.dataset.to === looks[index]);
 }
 
@@ -100,3 +101,33 @@ for (const stack of document.querySelectorAll(".stack")) {
 }
 
 for (const image of document.querySelectorAll(".strip img, .stack img")) image.draggable = false;
+
+// The demo opens over the page, full screen. Leaving the full screen (Esc) closes it.
+let demo = null;
+
+function closeDemo() {
+  if (!demo) return;
+  demo.remove();
+  demo = null;
+  if (document.fullscreenElement) document.exitFullscreen();
+  if (history.state === "demo") history.back();
+  document.querySelector(".play").focus();
+}
+
+document.querySelector(".play").addEventListener("click", (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  demo = document.createElement("iframe");
+  demo.className = "demo";
+  demo.title = "Xiboca demo";
+  demo.allow = "autoplay; fullscreen; gamepad";
+  demo.src = event.currentTarget.href;
+  demo.onload = () => demo?.contentWindow.focus();
+  document.body.append(demo);
+  history.pushState("demo", "");
+  // Sideways on a phone, where it can be asked for. Refused, it still fills the window.
+  demo.requestFullscreen?.().then(() => screen.orientation.lock?.("landscape")).catch(() => {});
+});
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) closeDemo(); });
+addEventListener("popstate", closeDemo);
+addEventListener("message", (event) => { if (event.origin === location.origin && event.data === "close-demo") closeDemo(); });
