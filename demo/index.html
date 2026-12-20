@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- Dashboard looks - The demo's page. Copyright (C) 2026 mfrafael. SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Xiboca demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #000; color: #fff; font: 18px/1.5 "Segoe UI", system-ui, sans-serif; }
+  body { display: grid; place-items: center; }
+  canvas { display: block; width: min(100vw, 100vh * 16 / 9); width: min(100vw, 100dvh * 16 / 9); aspect-ratio: 16 / 9; outline: none; touch-action: none; }
+  #cover { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; background: #000; transition: opacity .5s; }
+  #cover.gone { opacity: 0; pointer-events: none; }
+  #boot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #bar { width: min(320px, 60vw); height: 4px; background: #ffffff30; }
+  #bar i { display: block; height: 100%; width: 0; background: #9be67f; }
+  #log { color: #ffd37a; white-space: pre-wrap; max-width: 80vw; }
+  #tip { position: fixed; left: 50%; top: 24px; transform: translateX(-50%); width: max-content; max-width: 92vw; background: #000000d0; border: 0; border-radius: 10px; padding: 12px 22px; color: #fff; font: inherit; text-align: center; transition: opacity .6s; cursor: pointer; }
+  #tip.gone { opacity: 0; pointer-events: none; }
+  #hint { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: 80vw; background: #000000d0; border-radius: 10px; padding: 8px 18px; font-size: 15px; text-align: center; pointer-events: none; transition: opacity .6s; }
+  #hint.gone { opacity: 0; }
+  /* On a phone: a small way out, always there. */
+  #tip.touch { left: auto; right: max(10px, env(safe-area-inset-right)); top: 10px; transform: none; padding: 5px 14px; font-size: 14px; opacity: .75; }
+  #turn { display: none; position: fixed; inset: 0; place-content: center; justify-items: center; gap: 22px; padding: 24px; text-align: center; background: #0f3a14; }
+  #turn i { width: 54px; height: 92px; border: 4px solid #fff; border-radius: 10px; animation: turn 2.4s ease-in-out infinite; }
+  #turn button { font: inherit; color: #cfe3cd; background: none; border: 0; padding: 10px; text-decoration: underline; }
+  @keyframes turn { 0%, 25% { transform: none; } 60%, 100% { transform: rotate(-90deg); } }
+  @media (prefers-reduced-motion: reduce) { #turn i { animation: none; transform: rotate(-90deg); } }
+  @media (orientation: portrait) and (pointer: coarse) { #turn { display: grid; } }
+  #fps { position: fixed; right: 12px; bottom: 10px; background: #000000b0; padding: 2px 10px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Xiboca"></canvas>
+<div id="cover"><p>Loading the demo</p><div id="bar"><i></i></div><div id="log"></div><video id="boot" playsinline preload="auto"></video></div>
+<button id="tip" class="gone" type="button"></button>
+<div id="hint" class="gone">Swipe sideways to move, up or down to change the dashboard. Tap a game to go to it, and again to open it.</div>
+<div id="fps" hidden></div>
+<div id="turn"><i></i><p>Turn your phone sideways to play</p><button type="button">Go back to the page</button></div>
+<script src="xiboca.js"></script>
+<script>
+const bits = { rs: 0x4, start: 0x8, up: 0x10, right: 0x20, down: 0x40, left: 0x80, lt: 0x100, rt: 0x200, lb: 0x400, rb: 0x800, y: 0x1000, b: 0x2000, a: 0x4000, x: 0x8000, help: 0x100000 };
+const keys = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "a", a: "a", Backspace: "b", b: "b", x: "x", y: "y", q: "lt", e: "rt", 1: "lb", 2: "rb", m: "start", r: "rs", h: "help" };
+// The standard gamepad's buttons, in its order.
+const pad = ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "help", "start", null, "rs", "up", "down", "left", "right"];
+const $ = (id) => document.getElementById(id);
+const canvas = $("canvas");
+const held = new Set();
+let app = null;
+const say = (text) => { $("log").textContent += text + "\n"; };
+
+let shown = false; // the opening is over and the dashboard is there
+function send() {
+  if (!app || !shown) return;
+  let mask = 0, x = 128, y = 128;
+  for (const name of held) mask |= bits[name];
+  for (const one of navigator.getGamepads?.() ?? []) {
+    if (!one || !one.connected) continue;
+    one.buttons.forEach((button, i) => { if (button.pressed && pad[i]) mask |= bits[pad[i]]; });
+    x = Math.round(128 + one.axes[0] * 127); y = Math.round(128 + one.axes[1] * 127);
+    break;
+  }
+  app._web_pad(mask, Math.min(255, Math.max(0, x)), Math.min(255, Math.max(0, y)));
+}
+function size() {
+  if (!app) return;
+  const wide = Math.min(2560, Math.round(canvas.clientWidth * devicePixelRatio));
+  app._web_size(wide, Math.round(wide * 9 / 16));
+}
+// Back to the page: it closes the demo it opened over itself, or is gone to.
+function leave() {
+  if (parent !== window) parent.postMessage("close-demo", location.origin);
+  else location.href = "../";
+}
+let audio = null;
+function sound() {
+  audio = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
+  const node = audio.createScriptProcessor(512, 0, 2);
+  const buffer = app._malloc(512 * 4);
+  node.onaudioprocess = (event) => {
+    app._web_audio(buffer, 512);
+    const from = app.HEAP16, at = buffer >> 1;
+    const left = event.outputBuffer.getChannelData(0), right = event.outputBuffer.getChannelData(1);
+    for (let i = 0; i < 512; ++i) { left[i] = from[at + 2 * i] / 32768; right[i] = from[at + 2 * i + 1] / 32768; }
+  };
+  node.connect(audio.destination);
+  audio.resume();
+}
+// Opened by its address, not from the page, it is mute until the first press.
+for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => { if (audio?.state === "suspended") audio.resume(); }, true);
+const touch = matchMedia("(pointer: coarse)").matches;
+function tip() {
+  $("tip").textContent = touch ? "Exit" : "Esc goes back to the page. Click, or use the arrow keys and Enter, or a controller. Right click goes back a step. Tab changes the dashboard.";
+  $("tip").classList.toggle("touch", touch);
+  $("tip").classList.remove("gone");
+  if (touch) $("hint").classList.remove("gone");
+  setTimeout(() => $(touch ? "hint" : "tip").classList.add("gone"), 9000);
+}
+$("tip").onclick = $("turn").lastElementChild.onclick = leave;
+// The opening streams and plays at once, while the demo comes down behind it.
+// It ends by itself, or at a press once the demo is ready.
+const boot = $("boot");
+let ready = () => {};
+const loaded = new Promise((resolve) => { ready = resolve; });
+const opening = new Promise((over) => {
+  let gone = false;
+  const end = () => { gone = true; boot.remove(); over(); };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { end(); return; }
+  boot.src = screen.width * devicePixelRatio > 2000 ? "boot-1440.mp4" : "boot-1080.mp4";
+  boot.onended = boot.onerror = end;
+  // It waits for a phone to be held as a television stands. No sound before a press.
+  const upright = matchMedia("(orientation: portrait) and (pointer: coarse)");
+  const play = () => {
+    if (gone) return;
+    if (upright.matches) { boot.pause(); return; }
+    boot.play().catch(() => { if (upright.matches) return; boot.muted = true; return boot.play().catch(end); });
+  };
+  upright.addEventListener("change", play);
+  play();
+  let done = false;
+  loaded.then(() => { done = true; });
+  const press = (event) => {
+    if (gone || upright.matches || event.key === "Escape") return;
+    if (boot.muted) boot.muted = false;
+    else if (done) end();
+  };
+  addEventListener("pointerdown", press);
+  addEventListener("keydown", press);
+});
+// Its first seconds before the demo's own files, on a slow line.
+const flowing = new Promise((go) => { boot.oncanplaythrough = go; opening.then(go); setTimeout(go, 4000); });
+(async () => {
+  try {
+    await flowing;
+    app = window.app = await Xiboca({
+      canvas,
+      printErr: (text) => { console.log(text); if (/error [^0]|fail|could not|abort/i.test(text) && !/ 0 failed|error 0x0/.test(text)) say(text); },
+      setStatus: (text) => { const part = /\((\d+)\/(\d+)\)/.exec(text); if (part) $("bar").firstChild.style.width = `${100 * part[1] / part[2]}%`; },
+    });
+    size(); ready();
+    const look = ["blades", "nxe", "kinect", "metro"].indexOf(location.hash.slice(1)); // the one the page was showing
+    if (look > 0) app._web_show(look);
+    await opening;
+    sound(); shown = true;
+    $("cover").classList.add("gone"); canvas.focus(); tip();
+    let frames = 0, worst = 0, from = performance.now(), last = from;
+    const tick = (now) => {
+      send(); ++frames; worst = Math.max(worst, now - last); last = now;
+      if (now - from > 1000) { $("fps").textContent = `${Math.round(frames * 1000 / (now - from))} fps, slowest ${Math.round(worst)} ms`; frames = 0; worst = 0; from = now; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  } catch (error) { say(`The demo did not start: ${error}\nEsc goes back to the page.`); }
+})();
+addEventListener("resize", size);
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape") { leave(); return; }
+  if (event.key === "f") $("fps").hidden = !$("fps").hidden;
+  if (!app || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === "Tab") { event.preventDefault(); if (!event.repeat) app._web_swipe(event.shiftKey ? -1 : 1); return; }
+  const name = keys[event.key] || keys[event.key.toLowerCase()];
+  if (!name) return;
+  event.preventDefault(); held.add(name); send();
+});
+addEventListener("keyup", (event) => { const name = keys[event.key] || keys[event.key.toLowerCase()]; if (name) { held.delete(name); send(); } });
+addEventListener("blur", () => { held.clear(); send(); });
+// A drag to the side goes through the games, up or down to another dashboard; the wheel moves.
+// A click goes to what it is on, or opens it if it is already there; the right button goes back.
+const at = (event) => { const box = canvas.getBoundingClientRect(); return [(event.clientX - box.left) * 1920 / box.width, (event.clientY - box.top) * 1080 / box.height]; };
+const tap = (name) => { held.add(name); send(); held.delete(name); send(); };
+let from = null, stepped = 0; // where the drag began, and the steps it gave
+canvas.onpointerdown = (event) => { if (event.button === 0) { from = [event.clientX, event.clientY]; stepped = 0; } };
+canvas.onpointermove = (event) => {
+  if (!app) return;
+  canvas.style.cursor = app._web_over(...at(event)) ? "pointer" : "default";
+  if (from === null) return;
+  const across = event.clientX - from[0], down = event.clientY - from[1];
+  if (!stepped && Math.abs(down) > Math.abs(across)) return;
+  // A game each eighth of the screen; a blade each drag.
+  const steps = Math.trunc(across / (canvas.clientWidth / 8));
+  if (steps === stepped || (stepped && app._web_look() === 0)) return;
+  tap(steps < stepped ? "right" : "left");
+  stepped = steps;
+};
+canvas.onpointerup = (event) => {
+  if (!app || from === null) return;
+  const across = event.clientX - from[0], down = event.clientY - from[1];
+  from = null;
+  if (stepped) return;
+  if (Math.max(Math.abs(across), Math.abs(down)) < 12) app._web_click(...at(event));
+  else if (Math.abs(down) > 50 && Math.abs(down) > Math.abs(across)) app._web_swipe(down < 0 ? 1 : -1);
+  else if (Math.abs(across) > 25 && Math.abs(across) > Math.abs(down)) tap(across < 0 ? "right" : "left"); // a short flick
+};
+canvas.onpointercancel = () => { from = null; };
+canvas.oncontextmenu = (event) => { event.preventDefault(); tap("b"); };
+let wheel = 0;
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const now = performance.now();
+  if (now - wheel < 90) return;
+  wheel = now;
+  tap(event.deltaY > 0 ? "down" : "up");
+}, { passive: false });
+</script>
+</body>
+</html>
